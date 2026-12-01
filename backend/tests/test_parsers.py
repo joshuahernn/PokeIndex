@@ -5,7 +5,8 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+backend = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(backend))
 
 from parsers import parsing_limitlesstcg
 from parsers import parsing_pkmncards
@@ -16,8 +17,6 @@ def parse_output():
 
     # allow large HTML pages in the CSV
     csv.field_size_limit(sys.maxsize)
-
-    backend = Path(__file__).resolve().parents[1]
 
     input_file = backend / 'Sample' / 'output.csv'
     output_file = backend / 'Sample' / 'parsedoutput.csv'
