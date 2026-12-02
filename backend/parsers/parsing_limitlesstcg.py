@@ -1,5 +1,4 @@
-import re
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from card_schema import CARD_FIELDS, ENERGY
 
@@ -8,18 +7,52 @@ def canonical_card_url(url):
     # make sure the URL is from Limitless TCG
     parts = urlsplit(url)
 
-    if parts.scheme not in {'http', 'https'}:
+    if parts.scheme not in ['http', 'https']:
         return None
 
-    if parts.hostname not in {'limitlesstcg.com', 'www.limitlesstcg.com'}:
+    if parts.hostname not in ['limitlesstcg.com', 'www.limitlesstcg.com']:
         return None
 
     # only accept individual card pages
-    if not re.fullmatch(r'/cards/[a-z]{2}/[A-Za-z0-9-]+/[A-Za-z0-9-]+/?', parts.path):
+    path_parts = parts.path.rstrip('/').split('/')
+
+    if len(path_parts) not in [4, 5]:
         return None
 
+    if path_parts[0] != '' or path_parts[1] != 'cards':
+        return None
+
+    # URLs without a language use the same English card ID
+    if len(path_parts) == 4:
+        path_parts.insert(2, 'en')
+
+    language = path_parts[2]
+
+    if len(language) != 2 or not language.isascii() or not language.islower() or not language.isalpha():
+        return None
+
+    for i in range(3, len(path_parts)):
+        part = path_parts[i]
+
+        # Unown also has cards numbered ! and ?
+        if i == 4:
+            part = unquote(part)
+            if part in ['!', '?']:
+                continue
+
+        if not part:
+            return None
+
+        for character in part:
+            if not character.isascii():
+                return None
+
+            if not character.isalnum() and character != '-':
+                return None
+
     # remove anything extra from the URL to avoid duplicates
-    path = parts.path.rstrip('/')
+    path_parts[4] = quote(unquote(path_parts[4]), safe='')
+    path = '/'.join(path_parts)
 
     return urlunsplit(('https', 'limitlesstcg.com', path, '', ''))
 
@@ -48,6 +81,18 @@ def parse_card(soup, url):
 
         return None
 
+    # helper to read a number from the beginning of some text
+    def leading_number(text):
+        number = ''
+
+        for character in text:
+            if character.isdigit():
+                number += character
+            else:
+                break
+
+        return number
+
     # create an empty card to store all the information
     card = {}
 
@@ -55,6 +100,7 @@ def parse_card(soup, url):
         card[field] = None
 
     path_parts = urlsplit(url).path.strip('/').split('/')
+    path_parts[-1] = unquote(path_parts[-1])
 
     card['id'] = 'limitless-' + '-'.join(path_parts[1:])
     card['source_url'] = url
@@ -63,30 +109,34 @@ def parse_card(soup, url):
     card['warnings'] = []
 
     # get the basic card information
-    selectors = {
-        'name': '.card-text-name',
-        'artist': '.card-text-artist a'
-    }
-
-    for field in selectors:
-        card[field] = value(selectors[field])
+    card['name'] = value('.card-text-name')
+    card['artist'] = value('.card-text-artist a')
 
     # get the Pokemon HP from the title
     title = value('.card-text-title') or ''
+    words = title.split()
 
-    hp = re.search(r'\b(\d+)\s+HP\b', title)
-
-    if hp:
-        card['hp'] = int(hp.group(1))
+    for i in range(1, len(words)):
+        if words[i] == 'HP':
+            if words[i - 1].isdigit():
+                card['hp'] = int(words[i - 1])
+                break
 
     # get the Pokemon types
-    type_match = re.search(r' - (.*?) - \d+\s+HP\b', title)
+    title_parts = title.split(' - ')
 
-    if type_match:
-        types = type_match.group(1).split('/')
+    for i in range(2, len(title_parts)):
+        hp_words = title_parts[i].split()
 
-        for pokemon_type in types:
-            card['types'].append(clean(pokemon_type))
+        if len(hp_words) >= 2:
+            if hp_words[0].isdigit() and hp_words[1] == 'HP':
+                type_text = ' - '.join(title_parts[1:i])
+                types = type_text.split('/')
+
+                for pokemon_type in types:
+                    card['types'].append(clean(pokemon_type))
+
+                break
 
     # get the Pokemon stage
     card_type = value('.card-text-type') or ''
@@ -99,13 +149,15 @@ def parse_card(soup, url):
     # get the card set and set code
     set_text = value('.prints-current-details .text-lg') or ''
 
-    set_match = re.fullmatch(r'(.*?)\s*\(([^()]+)\)', set_text)
+    if '(' in set_text and set_text.endswith(')'):
+        set_name, set_code = set_text.rsplit('(', 1)
+        set_code = set_code[:-1].strip()
 
-    if set_match:
-        card['set'] = clean(set_match.group(1))
-        card['set_code'] = clean(set_match.group(2))
+        if set_name.strip() and set_code and ')' not in set_code:
+            card['set'] = clean(set_name)
+            card['set_code'] = set_code
 
-    else:
+    if card['set_code'] is None:
         if set_text:
             card['set'] = set_text
 
@@ -114,18 +166,31 @@ def parse_card(soup, url):
     # get the card number and total cards in the set
     printing = value('.prints-current-details > span:not(.text-lg)') or ''
 
-    number = re.search(
-        r'#\s*([A-Za-z0-9-]+)(?:\s*/\s*(\d+))?',
-        printing
-    )
+    if '#' in printing:
+        number_text = printing.split('#', 1)[1].strip()
+        number = ''
 
-    if number:
-        card['card_number'] = number.group(1)
+        if number_text.startswith(('!', '?')):
+            number = number_text[0]
 
-        if number.group(2):
-            card['set_total'] = int(number.group(2))
+        else:
+            for character in number_text:
+                if character.isascii() and (character.isalnum() or character == '-'):
+                    number += character
+                else:
+                    break
 
-    else:
+        if number:
+            card['card_number'] = number
+            remaining = number_text[len(number):].strip()
+
+            if remaining.startswith('/'):
+                total = leading_number(remaining[1:].strip())
+
+                if total:
+                    card['set_total'] = int(total)
+
+    if card['card_number'] is None:
         card['card_number'] = path_parts[3]
 
     # get the card rarity
@@ -138,18 +203,20 @@ def parse_card(soup, url):
     # get weakness, resistance, and retreat cost
     wrr = value('.card-text-wrr') or ''
 
-    weakness = re.search(r'Weakness:\s*(.*?)\s+Resistance:', wrr)
-    resistance = re.search(r'Resistance:\s*(.*?)\s+Retreat:', wrr)
-    retreat = re.search(r'Retreat:\s*(\d+)', wrr)
+    if 'Weakness:' in wrr and 'Resistance:' in wrr:
+        weakness = wrr.split('Weakness:', 1)[1].split('Resistance:', 1)[0]
+        card['weakness'] = clean(weakness)
 
-    if weakness:
-        card['weakness'] = clean(weakness.group(1))
+    if 'Resistance:' in wrr and 'Retreat:' in wrr:
+        resistance = wrr.split('Resistance:', 1)[1].split('Retreat:', 1)[0]
+        card['resistance'] = clean(resistance)
 
-    if resistance:
-        card['resistance'] = clean(resistance.group(1))
+    if 'Retreat:' in wrr:
+        retreat = wrr.split('Retreat:', 1)[1].strip()
+        retreat_number = leading_number(retreat)
 
-    if retreat:
-        card['retreat_cost'] = int(retreat.group(1))
+        if retreat_number:
+            card['retreat_cost'] = int(retreat_number)
 
     # change none to n/a for weakness and resistance
     for field in ['weakness', 'resistance']:
@@ -178,14 +245,11 @@ def parse_card(soup, url):
         if info is None:
             raw = clean(attack.get_text(' ', strip=True))
 
-            card['warnings'].append(
-                'Unrecognized attack structure: ' + raw
-            )
+            card['warnings'].append('Unrecognized attack structure: ' + raw)
             continue
 
         # get the energy needed for the attack
         energy_cost = []
-
         symbols = info.select('.ptcg-symbol')
 
         for symbol in symbols:
@@ -205,12 +269,10 @@ def parse_card(soup, url):
 
         for node in info.children:
             if getattr(node, 'name', None) is not None:
-
                 if 'ptcg-symbol' in node.get('class', []):
                     continue
 
                 heading_parts.append(node.get_text(' ', strip=True))
-
             else:
                 heading_parts.append(str(node))
 
@@ -219,28 +281,28 @@ def parse_card(soup, url):
         # get the attack name and damage
         name = heading
         damage = None
+        attack_parts = heading.rsplit(' ', 1)
 
-        damage_match = re.fullmatch(
-            r'(.+?)\s+(\d+[+×x−-]?)',
-            heading
-        )
+        if len(attack_parts) == 2:
+            possible_damage = attack_parts[1]
+            damage_number = possible_damage
 
-        if damage_match:
-            name = clean(damage_match.group(1))
-            damage = damage_match.group(2)
+            if damage_number and damage_number[-1] in '+×x−-':
+                damage_number = damage_number[:-1]
+
+            if damage_number.isdigit():
+                name = clean(attack_parts[0])
+                damage = possible_damage
 
         # skip attacks without a name
         if not name:
             raw = clean(info.get_text(' ', strip=True))
 
-            card['warnings'].append(
-                'Attack name missing: ' + raw
-            )
+            card['warnings'].append('Attack name missing: ' + raw)
             continue
 
         # get the attack description
         description = ''
-
         effect = attack.select_one('.card-text-attack-effect')
 
         if effect is not None:
@@ -261,8 +323,6 @@ def parse_card(soup, url):
 
     for field in required_fields:
         if not card[field]:
-            card['warnings'].append(
-                'Missing required field: ' + field
-            )
+            card['warnings'].append('Missing required field: ' + field)
 
     return card
