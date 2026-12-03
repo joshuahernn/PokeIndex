@@ -1,8 +1,10 @@
+from cards_api import router as cards_router
 from database import get_connection
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="PokeIndex API")
+app.include_router(cards_router)
 
 # Allow our React frontend to communicate with the backend
 app.add_middleware(
