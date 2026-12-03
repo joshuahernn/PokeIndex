@@ -1,89 +1,49 @@
-# PokeIndex
+# ![PokeIndex](docs/banner.png)
 
-**A dedicated search engine for Pokémon trading cards.**
+PokeIndex turns Pokémon trading card pages into a searchable catalog. A name like *Pikachu* can refer to dozens of printings. The catalog keeps each card's set, number, attacks, and artwork URL together so a search result can point to a specific printing.
 
-PokeIndex is a team project to build a search and discovery platform for Pokémon TCG players and collectors. Our goal is to connect card search, competitive deck insights, evolution lines, and market information in one place, helping users find specific printings and understand how cards are used in the game.
+**Python · Beautiful Soup · PostgreSQL · FastAPI · React · Docker Compose**
 
-> **Status:** Planning and design. The features and roadmap below describe our planned implementation.
+The team's local database holds **100,075 saved pages** and **20,888 parsed card records**. On `main`, you can run both parsers against 200 saved HTML pages and inspect the results. Card search and detail endpoints are in [catalog PR #6](https://github.com/joshuahernn/PokeIndex/pull/6). The React search form is awaiting integration.
 
-## Purpose
+## What the parsers produce
 
-Finding the right card can mean more than remembering its name. Collectors may be looking for a particular set, rarity, or alternate artwork, while competitive players may want to find a useful ability or see which tournament decks use a card.
+PkmnCards and Limitless TCG describe cards using different HTML layouts. Both parsers produce the same 20 fields, including a source URL and structured attacks with names, energy costs, damage, and rules text. These two rows come from the [included sample](backend/Sample/parsedoutput.csv).
 
-We aim to make both workflows easier through flexible searches and connected card information. The planned catalog covers English and Japanese cards from modern and vintage sets.
+| Source | Card | Set and number | HP | Attacks |
+| --- | --- | --- | ---: | --- |
+| PkmnCards | Cubone | Jungle #50 | 40 | Snivel, Rage |
+| Limitless TCG | Pikachu | Ascended Heroes #55 | 70 | Tail Smack, Tiny Bolt |
 
-## Planned Features
+## From crawl to catalog
 
-### Card search and discovery
+- **Resume a crawl.** PostgreSQL tracks each URL under a crawl job. A unique key on the job and URL prevents duplicate queue entries. After an interruption, the crawler returns in-flight requests to the queue. A per-host retry time survives restarts when a site rate-limits requests. [Queue and storage code](backend/crawl_storage.py)
+- **Keep the source material.** The crawler saves raw HTML and readable text in `pages`, including galleries with little text. It stores each discovered link as a source page and target URL in `page_links`, so storage grows with the links observed. Crawl sources include PkmnCards, Limitless TCG, and the Pokémon section of PriceCharting. [Crawler](backend/webCrawler.py)
+- **Extract card details.** Recognized PkmnCards and Limitless card pages go through their respective parsers. Each result is stored as JSONB in `parsed_cards`, linked to its original page. Keeping the HTML makes it possible to revisit a page when a parser changes. [Parsers](backend/parsers) · [Shared fields](backend/card_schema.py)
+- **Look up a printing.** On the catalog branch, `GET /api/cards?q=Pikachu` returns up to five name matches with IDs. `GET /api/cards/{card_id}` returns the full stored record for the selected card. [API implementation](https://github.com/joshuahernn/PokeIndex/blob/b3514b3a71ee56b2457c5a0d4399027f4273f70b/backend/cards_api.py)
 
-- **Two search modes:** Search by Pokémon name or through card text, including attacks, abilities, mechanics, and descriptions.
-- **Specific version lookup:** Use an optional set name and card number to find a particular printing or alternate art version.
-- **Typo tolerance:** Handle minor spelling mistakes, such as “Charzard” when searching for “Charizard.”
-- **Detailed filters:** Narrow results by Energy Type, Trainer Type, Series, Expansion Set, Release Year, and Rarity.
-- **Flexible sorting:** Sort alphabetically, by Energy Type or Trainer Type, or by release date in either direction.
-- **Visual card previews:** Show high-resolution artwork, set symbols, card numbers, and market prices when available.
+## Run locally
 
-### Competitive deck insights
+From the repository root, create a `.env` file with a `POSTGRES_PASSWORD` value of your choice. Start Docker, then use Docker Compose to launch PostgreSQL, FastAPI, and the React development server.
 
-Explore tournament decks that include a selected card using data from Limitless TCG. Decklists, archetype placements, and card usage statistics will help players understand where a card appears in competitive play and discover possible deck combinations.
+```sh
+docker compose up --build -d
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8000/api/health/database
+```
 
-### Evolution lines and card versions
+With the default database name, the health endpoint returns `{"status":"connected","database":"pokeindex"}`. The [FastAPI docs](http://localhost:8000/docs) and [React development UI](http://localhost:5173) run locally. Compose keeps the database in a local volume. The first run creates the database with no crawl data.
 
-An interactive evolution tree will connect a Pokémon to its previous and next evolutions. Users will also be able to explore different card versions across sets and generations.
+### Reproduce the sample
 
-### Card details and market information
+The repository includes 100 saved HTML pages from each card source. This demo reads those files and writes a CSV, so you can try it before running a crawl or importing a database.
 
-A card detail view will bring together artwork, set information, tournament deck appearances, evolution information, and market pricing. Planned pricing features include current prices, recent sales, and historical trends. Price freshness and historical coverage will depend on the data available from each source.
+```sh
+docker compose exec -T backend python tests/test_parsers.py
+git diff --exit-code -- backend/Sample/parsedoutput.csv
+```
 
-## Data and Scope
+The script prints `Parsed 200 cards.` and rewrites [parsedoutput.csv](backend/Sample/parsedoutput.csv). On a clean checkout, the diff exits successfully with no output when the regenerated records match the committed sample. [Saved HTML input](backend/Sample/output.csv) · [Demo script](backend/tests/test_parsers.py)
 
-| Area | Planned coverage and sources |
-| --- | --- |
-| Card catalog | English and Japanese cards across modern and vintage sets, using PkmnCards and Limitless TCG. |
-| Card information | Names, card numbers, artwork, set symbols, series, expansion sets, release dates, types, rarity, language, and searchable card text. |
-| Competitive play | Tournament decklists, archetype placements, and card usage statistics from Limitless TCG. |
-| Market information | Prices, recent sales, and historical trends from PriceCharting, with TCGplayer as a potential additional source. |
-| Data organization | Structured relational database tables to connect card records and support filtering. |
+## Next steps
 
-Permission has been granted to use PriceCharting data for this project. TCGplayer remains a potential source. Data integrations will follow the access and usage permissions applicable to each source.
-
-## Roadmap
-
-### 1. Establish the card catalog
-
-- [ ] Define a relational schema for cards, sets, languages, and related information.
-- [ ] Collect and normalize English and Japanese card records from the planned sources.
-- [ ] Check data quality and distinguish individual printings across sets and languages.
-
-### 2. Build the search experience
-
-- [ ] Implement name search and card text search.
-- [ ] Add set and card number inputs for specific version lookup.
-- [ ] Support typo tolerance, filters, and sorting.
-- [ ] Display card previews with artwork and identifying details.
-
-### 3. Connect cards to decks and evolutions
-
-- [ ] Associate cards with tournament decklists and usage information from Limitless TCG.
-- [ ] Build an interactive evolution tree.
-- [ ] Support exploration of card versions across sets and generations.
-- [ ] Bring deck and evolution information into the card detail view.
-
-### 4. Add market context
-
-- [ ] Integrate PriceCharting data within the granted permission scope.
-- [ ] Display available prices, recent sales, and historical trends.
-- [ ] Evaluate TCGplayer as an additional source.
-- [ ] Make pricing sources and update times clear to users.
-
-### 5. Evaluate and refine
-
-- [ ] Test exact searches, misspellings, card text queries, and combined filters.
-- [ ] Evaluate result relevance and search performance.
-- [ ] Verify links between cards, printings, tournament decks, and evolution lines.
-- [ ] Refine the experience for both competitive players and collectors.
-
-## Team
-
-- Max Wang
-- Joshua Hernandez
+Connect the React results list to the catalog API, then evaluate BM25 for card text search and PageRank for the saved link graph. Planned card views include competitive deck appearances, evolution lines, and market prices.
