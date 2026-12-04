@@ -1,0 +1,5 @@
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=pokeindex
+PGUSER=pokeindex_user
+PGPASSWORD=62187ae78a65a5f90f19d981d63cbdb0e94e26d040eff9d6

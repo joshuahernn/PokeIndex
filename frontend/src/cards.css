@@ -1,0 +1,93 @@
+/* After the first search, move the search bar to the top and shrink the title */
+.app.searched {
+  justify-content: flex-start;
+  padding-top: 3rem;
+}
+
+.app.searched .title {
+  font-size: clamp(2.2rem, 7vw, 3.5rem);
+}
+
+.app.searched .tagline {
+  margin-bottom: 1.5rem;
+}
+
+.message {
+  margin: 2rem 0 0;
+  color: rgb(246 243 255 / 0.75);
+}
+
+.grid {
+  list-style: none;
+  margin: 2.5rem 0 0;
+  padding: 0;
+  width: min(100%, 72rem);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 1.75rem 1.25rem;
+}
+
+.card {
+  text-align: left;
+}
+
+.card h2 {
+  margin: 0.65rem 0 0;
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.card p {
+  margin: 0.15rem 0 0;
+  font-size: 0.85rem;
+  color: rgb(246 243 255 / 0.65);
+}
+
+.art {
+  position: relative;
+  aspect-ratio: 63 / 88;
+  border-radius: 4.5% / 3.2%;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.06);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.card:hover .art {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 30px rgb(0 0 0 / 0.4);
+}
+
+/* Foil sheen on holo, ultra, double and secret rares (reuses --foil and @keyframes foil from App.css) */
+.holo .art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--foil);
+  background-size: 300% 100%;
+  mix-blend-mode: color-dodge;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+
+.holo:hover .art::after {
+  opacity: 0.45;
+  animation: foil 3s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card:hover .art {
+    transform: none;
+  }
+
+  .holo:hover .art::after {
+    animation: none;
+  }
+}
