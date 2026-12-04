@@ -1,12 +1,13 @@
 import json
 import sys
 
+from card_index import find_cards
 from database import get_connection
 
 
 def search_cards():
     if sys.stdin.isatty():
-        print('Enter a card name or paste a result:', file=sys.stderr, flush=True)
+        print('Enter search terms or paste a result:', file=sys.stderr, flush=True)
 
     name = sys.stdin.readline().strip()
 
@@ -14,36 +15,29 @@ def search_cards():
         print('Please enter a card name.')
         return
 
-    # Use the same label for showing a result and looking it up again.
-    query = """
-        WITH cards AS (
-            SELECT page_id, data,
-                   concat(data->>'name', ' - ', data->>'set', ' #', data->>'card_number') AS label
-            FROM parsed_cards
-        )
-        SELECT label, data FROM cards
-    """
-
     exact_result = ' - ' in name and ' #' in name
-    if exact_result:
-        query += ' WHERE label = %s ORDER BY page_id LIMIT 1'
-    else:
-        query += """
-            WHERE strpos(lower(data->>'name'), lower(%s)) > 0
-            ORDER BY page_id
-            LIMIT 5
-        """
-
     with get_connection() as connection:
-        cards = connection.execute(query, (name,)).fetchall()
+        if exact_result:
+            row = connection.execute("""
+                SELECT data FROM parsed_cards
+                WHERE concat(data->>'name', ' - ', data->>'set', ' #', data->>'card_number') = %s
+                ORDER BY page_id LIMIT 1
+            """, (name,)).fetchone()
+            if row is None:
+                print('No cards found.')
+            else:
+                print(json.dumps(row[0], indent=2, ensure_ascii=False))
+            return
+
+        results = find_cards(connection, name)
+
+    cards = []
+    for card in results:
+        label = f"{card.get('name') or ''} - {card.get('set') or ''} #{card.get('card_number') or ''}"
+        cards.append((label, card))
 
     if not cards:
         print('No cards found.')
-        return
-
-    if exact_result:
-        label, card = cards[0]
-        print(json.dumps(card, indent=2, ensure_ascii=False))
         return
 
     for label, card in cards:

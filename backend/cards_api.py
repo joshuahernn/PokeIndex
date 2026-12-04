@@ -1,7 +1,11 @@
 from fastapi import APIRouter, HTTPException, Query
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from typing import Literal
 
+from fastapi import APIRouter, HTTPException
+
+from card_index import find_cards
 from database import get_connection
 
 
@@ -45,10 +49,10 @@ def get_filters():
                 result[key] = cursor.fetchall()
     return result
 
-
 @router.get('')
 def get_cards(
     q: str = '',
+    mode: Literal['AND', 'OR'] = 'AND',
     supertype: str = '',
     card_type: str = Query('', alias='type'),
     stage: str = '',
@@ -59,8 +63,21 @@ def get_cards(
     limit: int = 40,
     offset: int = 0,
 ):
-    where = ['strpos(lower(name), lower(%s)) > 0']
-    params = [q.strip()]
+    where = []
+    params = []
+    q = q.strip()
+    ranked_ids = []
+
+    # Their ranked search decides which cards match and in what order
+    if q:
+        with get_connection() as connection:
+            ranked_ids = [card['id'] for card in find_cards(connection, q, mode)]
+
+        if not ranked_ids:
+            return []
+
+        where.append('id = ANY(%s)')
+        params.append(ranked_ids)
 
     # Column names are fixed here, never taken from the request
     for column, value in [
@@ -81,21 +98,26 @@ def get_cards(
 
     limit = max(1, min(limit, 100))
     offset = max(0, offset)
-    params += [limit, offset]
+    where_sql = ' AND '.join(where) or 'TRUE'
 
-    query = f"""
-        SELECT id, name, set_name AS "set", card_number, image_url, rarity
-        FROM cards
-        WHERE {' AND '.join(where)}
-        ORDER BY name, set_name, card_number
-        LIMIT %s OFFSET %s
-    """
+    select = 'SELECT id, name, set_name AS "set", card_number, image_url, rarity FROM cards'
 
     with get_connection() as connection:
         with connection.cursor(row_factory=dict_row) as cursor:
-            cursor.execute(query, params)
-            return cursor.fetchall()
+            if q:
+                # keep their ranking order, then page the result
+                cursor.execute(f'{select} WHERE {where_sql}', params)
+                rank = {card_id: i for i, card_id in enumerate(ranked_ids)}
+                rows = sorted(cursor.fetchall(), key=lambda row: rank[row['id']])
+                return rows[offset:offset + limit]
 
+            # no text query: filters only, alphabetical
+            cursor.execute(
+                f'{select} WHERE {where_sql} '
+                'ORDER BY name, set_name, card_number LIMIT %s OFFSET %s',
+                params + [limit, offset],
+            )
+            return cursor.fetchall()
 
 @router.get('/{card_id}')
 def get_card(card_id: str):
