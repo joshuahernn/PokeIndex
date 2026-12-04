@@ -1,6 +1,8 @@
-from fastapi import APIRouter, HTTPException
-from psycopg.rows import dict_row
+from typing import Literal
 
+from fastapi import APIRouter, HTTPException
+
+from card_index import find_cards
 from database import get_connection
 
 
@@ -8,23 +10,12 @@ router = APIRouter(prefix='/api/cards', tags=['Cards'])
 
 
 @router.get('')
-def get_cards(q: str = ''):
-    query = """
-        SELECT data->>'id' AS id,
-               data->>'name' AS name,
-               data->>'set' AS "set",
-               data->>'card_number' AS card_number,
-               data->>'image_url' AS image_url
-        FROM parsed_cards
-        WHERE strpos(lower(coalesce(data->>'name', '')), lower(%s)) > 0
-        ORDER BY page_id
-        LIMIT 5
-    """
-
+def get_cards(q: str = '', mode: Literal['AND', 'OR'] = 'AND'):
     with get_connection() as connection:
-        with connection.cursor(row_factory=dict_row) as cursor:
-            cursor.execute(query, (q.strip(),))
-            return cursor.fetchall()
+        cards = find_cards(connection, q.strip(), mode)
+
+    fields = ('id', 'name', 'set', 'card_number', 'image_url')
+    return [{field: card.get(field) for field in fields} for card in cards]
 
 
 @router.get('/{card_id}')
