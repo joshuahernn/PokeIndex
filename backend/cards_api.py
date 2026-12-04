@@ -71,8 +71,7 @@ def get_cards(
     # Their ranked search decides which cards match and in what order
     if q:
         with get_connection() as connection:
-            ranked_ids = [card['id'] for card in find_cards(connection, q, mode)]
-
+            ranked_ids = [card['id'] for card in find_cards(connection, q, mode, limit=1000)]
         if not ranked_ids:
             return []
 

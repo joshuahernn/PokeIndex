@@ -96,11 +96,11 @@ def search_index(query_text, mode='AND', limit=5):
     return [page_id for page_id, score, page_rank in scores]
 
 
-def find_cards(connection, text, mode='AND'):
+def find_cards(connection, text, mode='AND', limit=5):
     if text:
-        page_ids = search_index(text, mode)
+        page_ids = search_index(text, mode, limit)
         if page_ids:
-            # Keep the ranked order when loading the five card records.
+            # Keep the ranked order when loading the card records.
             rows = connection.execute("""
                 SELECT data FROM unnest(%s::bigint[]) WITH ORDINALITY AS hits(page_id, position)
                 JOIN parsed_cards USING (page_id)
@@ -112,8 +112,8 @@ def find_cards(connection, text, mode='AND'):
     rows = connection.execute("""
         SELECT data FROM parsed_cards
         WHERE strpos(lower(coalesce(data->>'name', '')), lower(%s)) > 0
-        ORDER BY page_id LIMIT 5
-    """, (text,)).fetchall()
+        ORDER BY page_id LIMIT %s
+    """, (text, limit)).fetchall()
     return [row[0] for row in rows]
 
 
