@@ -7,6 +7,8 @@ from whoosh.qparser import AndGroup, OrGroup, QueryParser
 from whoosh.writing import CLEAR
 
 from bm25 import BM_25
+from card_decklists import get_card_decklists
+from card_evolutions import get_card_evolutions
 from database import get_connection
 from page_rank import build_page_ranks
 
@@ -115,6 +117,13 @@ def find_cards(connection, text, mode='AND'):
         ORDER BY page_id LIMIT 5
     """, (text,)).fetchall()
     return [row[0] for row in rows]
+
+
+def get_card_details(connection, card):
+    details = card.copy()
+    details['evolution_line'] = get_card_evolutions(connection, card)
+    details['decklists'] = get_card_decklists(connection, card)
+    return details
 
 
 if __name__ == '__main__':
