@@ -83,38 +83,45 @@ def search_index(query_text, mode='AND', limit=5):
     parser = QueryParser('Text', schema=search_db.schema, group=group, plugins=[])
     query = parser.parse(' '.join(keywords))
 
+    page_ids = []
     with search_db.searcher() as searcher:
         # get all matches first so BM25 and PageRank can rank them
         results = searcher.search(query, limit=None, scored=False)
-        if not results:
-            return []
-
-        scorer = BM_25(searcher, results)
-        scores = scorer.bm25(' '.join(terms), limit)
+        if results:
+            scorer = BM_25(searcher, results)
+            count = len(results) if limit is None else limit
+            scores = scorer.bm25(' '.join(terms), count)
+            page_ids = [page_id for page_id, score, page_rank in scores]
 
     search_db.close()
-    return [page_id for page_id, score, page_rank in scores]
+    return page_ids
 
 
-def find_cards(connection, text, mode='AND'):
+def select_card_rows(cursor, text, mode, limit=None, offset=0):
     if text:
-        page_ids = search_index(text, mode)
+        count = None if limit is None else offset + limit
+        page_ids = search_index(text, mode, count)
         if page_ids:
-            # Keep the ranked order when loading the five card records.
-            rows = connection.execute("""
+            # Keep the order from BM25 and PageRank.
+            cursor.execute("""
                 SELECT data FROM unnest(%s::bigint[]) WITH ORDINALITY AS hits(page_id, position)
                 JOIN parsed_cards USING (page_id)
                 ORDER BY position
-            """, (page_ids,)).fetchall()
-            return [row[0] for row in rows]
+            """, (page_ids[offset:],))
+            return
 
-    # Browse the catalog or look up a partial name that has no keyword hits.
-    rows = connection.execute("""
+    # Browse the catalog or try a partial name when there are no keyword matches.
+    cursor.execute("""
         SELECT data FROM parsed_cards
         WHERE strpos(lower(coalesce(data->>'name', '')), lower(%s)) > 0
-        ORDER BY page_id LIMIT 5
-    """, (text,)).fetchall()
-    return [row[0] for row in rows]
+        ORDER BY page_id LIMIT %s OFFSET %s
+    """, (text, limit, offset))
+
+
+def find_cards(connection, text, mode='AND', limit=5, offset=0):
+    with connection.cursor() as cursor:
+        select_card_rows(cursor, text, mode, limit, offset)
+        return [row[0] for row in cursor.fetchall()]
 
 
 if __name__ == '__main__':
