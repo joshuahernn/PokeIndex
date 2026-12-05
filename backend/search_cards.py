@@ -1,8 +1,13 @@
 import json
 import sys
 
-from card_index import find_cards
+from card_index import find_cards, get_card_details
 from database import get_connection
+
+
+def print_card(connection, card):
+    details = get_card_details(connection, card)
+    print(json.dumps(details, indent=2, ensure_ascii=False))
 
 
 def search_cards():
@@ -26,7 +31,7 @@ def search_cards():
             if row is None:
                 print('No cards found.')
             else:
-                print(json.dumps(row[0], indent=2, ensure_ascii=False))
+                print_card(connection, row[0])
             return
 
         results = find_cards(connection, name)
@@ -52,7 +57,8 @@ def search_cards():
 
     for label, card in cards:
         if selected == label:
-            print(json.dumps(card, indent=2, ensure_ascii=False))
+            with get_connection() as connection:
+                print_card(connection, card)
             return
 
     print('That result was not in the list.')

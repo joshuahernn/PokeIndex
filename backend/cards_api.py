@@ -2,7 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 
-from card_index import find_cards
+from card_index import find_cards, get_card_details
 from database import get_connection
 
 
@@ -24,8 +24,6 @@ def get_card(card_id: str):
 
     with get_connection() as connection:
         row = connection.execute(query, (card_id,)).fetchone()
-
-    if row is None:
-        raise HTTPException(status_code=404, detail='Card not found.')
-
-    return row[0]
+        if row is None:
+            raise HTTPException(status_code=404, detail='Card not found.')
+        return get_card_details(connection, row[0])
