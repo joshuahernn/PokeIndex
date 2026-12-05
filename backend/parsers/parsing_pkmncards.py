@@ -24,6 +24,22 @@ def canonical_card_url(url):
     return urlunsplit(('https', 'pkmncards.com', path, '', ''))
 
 
+def card_categories(panel):
+    labels = {}
+    category = panel.select_one('.type a')
+
+    if category is not None:
+        labels['supertype'] = category.get_text(strip=True)
+
+    # The first subtype is the primary Trainer type, such as Item or Supporter.
+    if labels.get('supertype') == 'Trainer':
+        subtype = panel.select_one('.sub-type a')
+        if subtype is not None:
+            labels['subtype'] = subtype.get_text(strip=True)
+
+    return {field: value for field, value in labels.items() if value}
+
+
 def parse_card(soup, url):
     # get the card information from the HTML page
     url = canonical_card_url(url)
@@ -59,6 +75,7 @@ def parse_card(soup, url):
     card['types'] = []
     card['attacks'] = []
     card['warnings'] = []
+    card.update(card_categories(panel))
 
     # get the basic card information
     selectors = {
