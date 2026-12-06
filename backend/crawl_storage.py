@@ -1,6 +1,8 @@
 from urllib.parse import urlsplit
 from psycopg.types.json import Jsonb
 
+from import_cards import CREATE_TABLE, UPSERT, to_record
+
 
 def initialize(connection):
 
@@ -93,6 +95,7 @@ def initialize(connection):
                 data JSONB NOT NULL
             )
         """)
+        connection.execute(CREATE_TABLE)
 
         connection.execute("""
             INSERT INTO crawl_hosts (job_id, host)
@@ -377,6 +380,8 @@ def save_result(connection, job, requested, page, max_attempts):
                     VALUES (%s, %s)
                     ON CONFLICT (page_id) DO UPDATE SET data = EXCLUDED.data
                 """, (page_id, Jsonb(card)))
+                if card.get('id') and card.get('name'):
+                    connection.execute(UPSERT, to_record(card))
 
             result = connection.execute("""
                 INSERT INTO crawl_pages (job_id, page_id)
