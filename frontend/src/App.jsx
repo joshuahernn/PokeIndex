@@ -20,6 +20,20 @@ const EVOLUTION_LINES = [
   }
 ]
 const PAGE_SIZE = 40
+// Filter groups shown as chips. "set" is shown as a dropdown instead.
+const FILTER_GROUPS = [
+  ['supertype', 'Category'],
+  ['type', 'Energy type'],
+  ['stage', 'Stage'],
+  ['subtype', 'Trainer type'],
+  ['rarity', 'Rarity'],
+  ['weakness', 'Weakness'],
+]
+const EMPTY_ADVANCED_FILTERS = {
+  supertype: '', type: '', stage: '', subtype: '',
+  rarity: '', weakness: '', set: '',
+}
+
 const PRICE_GRADES = [
   ['ungraded', 'Ungraded'], ['grade_7', 'Grade 7'], ['grade_8', 'Grade 8'],
   ['grade_9', 'Grade 9'], ['grade_9_5', 'Grade 9.5'], ['psa_10', 'PSA 10'],
@@ -39,7 +53,7 @@ function trainerText(card) {
   return text
 }
 
-function CardModal({ card, onClose, onSelect }) {
+function CardModal({ card, onClose, onSelect, options, onFilter }) {
   const [details, setDetails] = useState(null)
   const [failed, setFailed] = useState(false)
 
@@ -85,13 +99,23 @@ function CardModal({ card, onClose, onSelect }) {
   const priceData = info.pricecharting
   const prices = PRICE_GRADES.filter(([key]) => priceData?.prices_usd?.[key] != null)
 
+  function filterAttribute(key, value, label = value) {
+    const option = options?.[key]?.find((item) => item.value === value)
+    if (!option) return label
+    return (
+      <button type="button" className="attr" onClick={() => onFilter(key, value)}>
+        {label}
+      </button>
+    )
+  }
+
   const stats = [
-    ['Set', setName && info.set_code ? `${setName} (${info.set_code})` : setName],
+    ['Set', setName && info.set_code ? `${setName} (${info.set_code})` : setName, 'set', setName],
     ['Number', info.card_number || card.card_number],
-    ['Rarity', info.rarity || card.rarity],
-    ['Stage', info.stage],
-    ['Type', info.subtype],
-    ['Weakness', info.weakness],
+    ['Rarity', info.rarity || card.rarity, 'rarity'],
+    ['Stage', info.stage, 'stage'],
+    ['Type', info.subtype, 'subtype'],
+    ['Weakness', info.weakness, 'weakness'],
     ['Resistance', info.resistance],
     ['Retreat', info.retreat_cost],
     ['Artist', info.artist],
@@ -129,10 +153,10 @@ function CardModal({ card, onClose, onSelect }) {
 
           {details && (
             <div className="subtitle">
-              {info.supertype && <span className="pill">{info.supertype}</span>}
+              {info.supertype && <span>{filterAttribute('supertype', info.supertype)}</span>}
               {info.hp ? <span className="hp">{info.hp} HP</span> : null}
               {(info.types || []).map((type) => (
-                <span className="pill" key={type}>{type}</span>
+                <span key={type}>{filterAttribute('type', type)}</span>
               ))}
             </div>
           )}
@@ -177,10 +201,10 @@ function CardModal({ card, onClose, onSelect }) {
 
           {details && (
             <dl className="stats">
-              {stats.map(([label, value]) => (
+              {stats.map(([label, value, key, filterValue = value]) => (
                 <div key={label}>
                   <dt>{label}</dt>
-                  <dd>{value}</dd>
+                  <dd>{key ? filterAttribute(key, filterValue, value) : value}</dd>
                 </div>
               ))}
             </dl>
@@ -258,7 +282,10 @@ function CardModal({ card, onClose, onSelect }) {
 
 function App() {
   const [search, setSearch] = useState('')
-  const [filters, setFilters] = useState({ has_price: false, has_decks: false })
+  const [filters, setFilters] = useState({ ...EMPTY_ADVANCED_FILTERS, has_price: false, has_decks: false })
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [options, setOptions] = useState(null)
+  const [optionsFailed, setOptionsFailed] = useState(false)
   const [cards, setCards] = useState([])
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -271,11 +298,28 @@ function App() {
 
   useEffect(() => () => currentSearch.current?.abort(), [])
 
+  // The panel and the card's clickable attributes use the same filter values.
+  const needsOptions = showAdvanced || Boolean(selected)
+  useEffect(() => {
+    if (!needsOptions || options) return
+    const controller = new AbortController()
+    fetch(`${API_URL}/api/cards/filters`, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(response.status)
+        return response.json()
+      })
+      .then(setOptions)
+      .catch(() => {
+        if (!controller.signal.aborted) setOptionsFailed(true)
+      })
+    return () => controller.abort()
+  }, [needsOptions, options])
+
   async function runSearch(text, activeFilters = filters, append = false) {
     currentSearch.current?.abort()
     const query = text.trim()
     setError('')
-    if (!query && !activeFilters.has_price && !activeFilters.has_decks) {
+    if (!query && !Object.values(activeFilters).some(Boolean)) {
       setCards([])
       setLastQuery('')
       setSearched(false)
@@ -298,8 +342,9 @@ function App() {
     try {
       const offset = append ? cards.length : 0
       const params = new URLSearchParams({ q: query, limit: PAGE_SIZE + 1, offset })
-      if (activeFilters.has_price) params.set('has_price', 'true')
-      if (activeFilters.has_decks) params.set('has_decks', 'true')
+      for (const [key, value] of Object.entries(activeFilters)) {
+        if (value) params.set(key, value)
+      }
       const response = await fetch(
         `${API_URL}/api/cards?${params}`,
         { signal: controller.signal }
@@ -335,11 +380,22 @@ function App() {
     runSearch(name)
   }
 
-  function toggleFilter(key) {
-    const next = { ...filters, [key]: !filters[key] }
+  function applyFilters(next) {
     setFilters(next)
     runSearch(searched ? lastQuery : search, next)
   }
+
+  function setFilter(key, value) {
+    applyFilters({ ...filters, [key]: value })
+  }
+
+  function pickFromModal(key, value) {
+    setSelected(null)
+    setShowAdvanced(true)
+    setFilter(key, value)
+  }
+
+  const advancedCount = Object.keys(EMPTY_ADVANCED_FILTERS).filter((key) => filters[key]).length
 
   const resultContext = lastQuery ? `for “${lastQuery}”` : 'with the selected filters'
 
@@ -365,7 +421,7 @@ function App() {
           onChange={(e) => setSearch(e.target.value)}
           aria-label="Search cards"
         />
-        <button type="submit" disabled={loading}>
+        <button type="submit">
           {loading ? 'Searching…' : 'Search'}
         </button>
       </form>
@@ -378,7 +434,7 @@ function App() {
           aria-label="PriceCharting prices"
           title="Cards with a saved PriceCharting price"
           aria-pressed={filters.has_price}
-          onClick={() => toggleFilter('has_price')}
+          onClick={() => setFilter('has_price', !filters.has_price)}
         >
           {filters.has_price && <span aria-hidden="true">✓ </span>}$
         </button>
@@ -387,10 +443,85 @@ function App() {
           className="chip deck-filter"
           title="Cards used in a saved competitive decklist"
           aria-pressed={filters.has_decks}
-          onClick={() => toggleFilter('has_decks')}
+          onClick={() => setFilter('has_decks', !filters.has_decks)}
         >
           {filters.has_decks && <span aria-hidden="true">✓ </span>}Competitive decks
         </button>
+      </div>
+
+      <div className="advanced">
+        <button
+          type="button"
+          className={showAdvanced ? 'advanced-toggle open' : 'advanced-toggle'}
+          aria-expanded={showAdvanced}
+          aria-controls="advanced-panel"
+          onClick={() => {
+            setOptionsFailed(false)
+            setShowAdvanced(!showAdvanced)
+          }}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
+            <circle cx="16" cy="7" r="2" />
+            <circle cx="8" cy="17" r="2" />
+          </svg>
+          <span>Advanced search</span>
+          {advancedCount > 0 && <span className="count-badge">{advancedCount}</span>}
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="chevron">
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+        {showAdvanced && (
+          <section className="filters" id="advanced-panel" aria-label="Advanced search filters">
+            {!options && (
+              <p role="status">{optionsFailed ? 'Could not load filters. Reopen to retry.' : 'Loading filters…'}</p>
+            )}
+            {FILTER_GROUPS.map(([key, label]) => options?.[key]?.length > 0 && (
+              <div className="filter-row" key={key} role="group" aria-label={label}>
+                <span className="filter-label">{label}</span>
+                <div className="filter-values">
+                  {options[key].map(({ value, count }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={filters[key] === value ? 'chip active' : 'chip'}
+                      aria-pressed={filters[key] === value}
+                      onClick={() => setFilter(key, filters[key] === value ? '' : value)}
+                      title={`${count} cards`}
+                    >
+                      {value}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {options?.set?.length > 0 && (
+              <div className="filter-row">
+                <label className="filter-label" htmlFor="set-filter">Set</label>
+                <select
+                  id="set-filter"
+                  className="select"
+                  value={filters.set}
+                  onChange={(event) => setFilter('set', event.target.value)}
+                >
+                  <option value="">All sets</option>
+                  {options.set.map(({ value, count }) => (
+                    <option key={value} value={value}>{value} ({count})</option>
+                  ))}
+                </select>
+              </div>
+            )}
+            {advancedCount > 0 && (
+              <button
+                type="button"
+                className="clear"
+                onClick={() => applyFilters({ ...filters, ...EMPTY_ADVANCED_FILTERS })}
+              >
+                Clear advanced filters ({advancedCount})
+              </button>
+            )}
+          </section>
+        )}
       </div>
 
       {!searched && (
@@ -538,6 +669,8 @@ function App() {
           card={selected}
           onClose={() => setSelected(null)}
           onSelect={setSelected}
+          options={options}
+          onFilter={pickFromModal}
         />
       )}
     </div>
