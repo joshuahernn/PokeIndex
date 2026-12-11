@@ -1,49 +1,73 @@
 # ![PokeIndex](docs/banner.png)
 
-PokeIndex turns Pokémon trading card pages into a searchable catalog. A name like *Pikachu* can refer to dozens of printings. The catalog keeps each card's set, number, attacks, and artwork URL together so a search result can point to a specific printing.
+PokeIndex is a search engine for Pokémon trading cards. You can find a card by its name, set, or even an attack you remember. We crawled **100,000+ pages** and indexed **20,888 card records**.
 
-**Python · Beautiful Soup · PostgreSQL · FastAPI · React · Docker Compose**
+**Python · PostgreSQL · Whoosh · FastAPI · React · Docker**
 
-The team's local database holds **100,075 saved pages** and **20,888 parsed card records**. On `main`, you can run both parsers against 200 saved HTML pages and inspect the results. Card search and detail endpoints are in [catalog PR #6](https://github.com/joshuahernn/PokeIndex/pull/6). The React search form is awaiting integration.
+![A Pikachu search narrowed to competitive decks, followed by Pikachu #052 and its evolution, Raichu #053](docs/demo.gif)
 
-## What the parsers produce
+*The Competitive decks filter narrows a Pikachu search to five results. Open Pikachu #052 from Lost Origin to see its decklist and follow the link to Raichu #053.*
 
-PkmnCards and Limitless TCG describe cards using different HTML layouts. Both parsers produce the same 20 fields, including a source URL and structured attacks with names, energy costs, damage, and rules text. These two rows come from the [included sample](backend/Sample/parsedoutput.csv).
+## Features
 
-| Source | Card | Set and number | HP | Attacks |
-| --- | --- | --- | ---: | --- |
-| PkmnCards | Cubone | Jungle #50 | 40 | Snivel, Rage |
-| Limitless TCG | Pikachu | Ascended Heroes #55 | 70 | Tail Smack, Tiny Bolt |
+- Search by name, set, card number, or attack. Use **Advanced search** to combine filters for type, stage, rarity, weakness, and set.
+- Use **$** and **Competitive decks** together to find cards with both saved prices and tournament decklists.
+- Open a card to see its artwork, stats, and attacks. Follow its evolution links or see how many copies a player used in a deck.
 
-## From crawl to catalog
+## Data sources
 
-- **Resume a crawl.** PostgreSQL tracks each URL under a crawl job. A unique key on the job and URL prevents duplicate queue entries. After an interruption, the crawler returns in-flight requests to the queue. A per-host retry time survives restarts when a site rate-limits requests. [Queue and storage code](backend/crawl_storage.py)
-- **Keep the source material.** The crawler saves raw HTML and readable text in `pages`, including galleries with little text. It stores each discovered link as a source page and target URL in `page_links`, so storage grows with the links observed. Crawl sources include PkmnCards, Limitless TCG, and the Pokémon section of PriceCharting. [Crawler](backend/webCrawler.py)
-- **Extract card details.** Recognized PkmnCards and Limitless card pages go through their respective parsers. Each result is stored as JSONB in `parsed_cards`, linked to its original page. Keeping the HTML makes it possible to revisit a page when a parser changes. [Parsers](backend/parsers) · [Shared fields](backend/card_schema.py)
-- **Look up a printing.** On the catalog branch, `GET /api/cards?q=Pikachu` returns up to five name matches with IDs. `GET /api/cards/{card_id}` returns the full stored record for the selected card. [API implementation](https://github.com/joshuahernn/PokeIndex/blob/b3514b3a71ee56b2457c5a0d4399027f4273f70b/backend/cards_api.py)
+| Source | What we use it for |
+| --- | --- |
+| [PkmnCards](https://pkmncards.com/) | Card details, artwork links, and evolutions |
+| [Limitless TCG](https://limitlesstcg.com/) | Card details and tournament decklists |
+| [PriceCharting](https://www.pricecharting.com/category/pokemon-cards) | Graded and ungraded prices at the time of collection |
+
+## How it works
+
+1. Our crawler saves each page's HTML and outgoing links in PostgreSQL.
+2. Separate parsers for PkmnCards and Limitless TCG turn different HTML layouts into the same set of card fields.
+3. Whoosh builds an inverted index that maps each word to the cards that contain it.
+4. Whoosh returns unscored matches. Our [custom BM25 scorer](https://github.com/joshuahernn/PokeIndex/blob/main/backend/bm25.py) ranks them using how often each search term appears on a card, how common it is across the catalog, and the length of the card's text.
+5. Our [PageRank implementation](https://github.com/joshuahernn/PokeIndex/blob/main/backend/page_rank.py) scores pages using the saved links when we build the index. We use those scores only to break BM25 ties.
+6. FastAPI sends the ranked cards to React, which displays them in the catalog.
 
 ## Run locally
 
-From the repository root, create a `.env` file with a `POSTGRES_PASSWORD` value of your choice. Start Docker, then use Docker Compose to launch PostgreSQL, FastAPI, and the React development server.
+With Docker running, create a `.env` file in the project root and set a database password.
+
+```env
+POSTGRES_PASSWORD=your_password
+```
 
 ```sh
 docker compose up --build -d
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://localhost:8000/api/health/database
 ```
 
-With the default database name, the health endpoint returns `{"status":"connected","database":"pokeindex"}`. The [FastAPI docs](http://localhost:8000/docs) and [React development UI](http://localhost:5173) run locally. Compose keeps the database in a local volume. The first run creates the database with no crawl data.
+The full database and search index are maintained privately. This repository includes 200 sample pages for testing the parsers locally.
 
-### Reproduce the sample
+The [catalog](http://localhost:5173) and [API docs](http://localhost:8000/docs) run locally. A fresh setup starts with an empty database. To populate the catalog, [collect and index data](#collect-and-index-data).
 
-The repository includes 100 saved HTML pages from each card source. This demo reads those files and writes a CSV, so you can try it before running a crawl or importing a database.
+### Try the parsers without crawling
 
 ```sh
-docker compose exec -T backend python tests/test_parsers.py
-git diff --exit-code -- backend/Sample/parsedoutput.csv
+docker compose exec backend python tests/test_parsers.py
 ```
 
-The script prints `Parsed 200 cards.` and rewrites [parsedoutput.csv](backend/Sample/parsedoutput.csv). On a clean checkout, the diff exits successfully with no output when the regenerated records match the committed sample. [Saved HTML input](backend/Sample/output.csv) · [Demo script](backend/tests/test_parsers.py)
+This reads 200 saved HTML pages and rewrites `backend/Sample/parsedoutput.csv` with 200 card records. The current parsers add two columns, `supertype` and `subtype`. This test only writes a CSV and leaves the database untouched.
 
-## Next steps
+### Collect and index data
 
-Connect the React results list to the catalog API, then evaluate BM25 for card text search and PageRank for the saved link graph. Planned card views include competitive deck appearances, evolution lines, and market prices.
+```sh
+docker compose exec backend python webCrawler.py
+```
+
+The crawler creates the database tables and automatically parses PkmnCards and Limitless TCG card pages as it goes. Once it has saved some cards, press Ctrl+C to stop. Run the same command to resume.
+
+Build the search index, calculate PageRank, and link saved decklists to cards.
+
+```sh
+docker compose exec backend python card_index.py
+docker compose exec backend python card_decklists.py
+```
+
+Pricing uses an optional file at `backend/Sample/pricecharting_sample.csv`. Without it, card search still works, prices are unavailable, and the **$** filter returns no matches.
